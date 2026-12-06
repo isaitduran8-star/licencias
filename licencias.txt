@@ -1,2 +1,2 @@
 # usuario | vencimiento (AAAA-MM-DD)
-Aplicaciones | 2026-12-03
+Aplicaciones | 2028-12-03
