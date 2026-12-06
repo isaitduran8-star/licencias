@@ -1,3 +1,2 @@
 # usuario | vencimiento (AAAA-MM-DD)
-Alex1090 | 2026-12-03
 Aplicaciones | 2026-12-03
