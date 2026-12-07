@@ -1,9 +1,10 @@
-name: AndroLua compilacion experimental
+name: AndroLua API36 con Target SDK 35-36
 on:
   workflow_dispatch:
   push:
     paths:
       - 'AndroLua_es_fuente.zip'
+      - 'AndroLua_es_fuente_v2.zip'
       - 'AndroLua+ 5.0.24.apk'
       - '.github/workflows/androlua-build.yml'
 permissions:
@@ -65,13 +66,44 @@ jobs:
           replace('app/src/main/resources/lua/bin.lua', 'local function callback(s)\n    LuaUtil.rmDir(File(activity.getLuaExtDir("bin/.temp")))\n    bin_dlg.hide()\n    bin_dlg.Message = ""\n    if not s:find("Correcto") then', 'local function callback(s)\n    LuaUtil.rmDir(File(activity.getLuaExtDir("bin/.temp")))\n    bin_dlg.hide()\n    bin_dlg.Message = ""\n    if s == nil then s = "La compilación terminó con un error y no devolvió resultado. Revisa el mensaje de AndroLua+." end\n    s = tostring(s)\n    if not s:find("Correcto") then')
           replace('app/src/main/java/com/androlua/LuaActivity.java', 'else\n            sendMsg(title + ": " + msg.getMessage());', 'else {\n            final String details = title + ": " + msg.toString();\n            sendMsg(details);\n            runOnUiThread(() -> {\n                if (isFinishing()) return;\n                new android.app.AlertDialog.Builder(this)\n                    .setTitle("Error de AndroLua+")\n                    .setMessage(details)\n                    .setPositiveButton("Copiar error", (dialog, which) -> {\n                        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);\n                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Error de AndroLua+", details));\n                    })\n                    .setNegativeButton("Cerrar", null)\n                    .show();\n            });\n        }')
           PY
+      - name: Probar el parche del manifiesto para Target SDK 35 y 36
+        run: |
+          python3 - "$RUNNER_TEMP/template-AndroidManifest.xml" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile('AndroLua+ 5.0.24.apk') as apk:
+              open(sys.argv[1], 'wb').write(apk.read('AndroidManifest.xml'))
+          PY
+          cat > "$RUNNER_TEMP/ManifestSdkPatcherSmokeTest.java" <<'JAVA'
+          import com.androlua.ManifestSdkPatcher;
+          import java.nio.file.Files;
+          import java.nio.file.Paths;
+          public final class ManifestSdkPatcherSmokeTest {
+            public static void main(String[] args) throws Exception {
+              byte[] original = Files.readAllBytes(Paths.get(args[0]));
+              byte[] api35 = original.clone(); ManifestSdkPatcher.patch(api35, 18, 35); Files.write(Paths.get(args[1]), api35);
+              byte[] api36 = original.clone(); ManifestSdkPatcher.patch(api36, 18, 36); Files.write(Paths.get(args[2]), api36);
+              boolean rejected = false;
+              try { ManifestSdkPatcher.patch(original.clone(), 35, 34); } catch (java.io.IOException expected) { rejected = true; }
+              if (!rejected) throw new AssertionError("Se aceptó Target SDK inferior al mínimo");
+            }
+          }
+          JAVA
+          mkdir -p "$RUNNER_TEMP/sdkpatch-classes"
+          javac -d "$RUNNER_TEMP/sdkpatch-classes" \
+            androlua-project/app/src/main/java/com/androlua/ManifestSdkPatcher.java \
+            "$RUNNER_TEMP/ManifestSdkPatcherSmokeTest.java"
+          java -cp "$RUNNER_TEMP/sdkpatch-classes" ManifestSdkPatcherSmokeTest \
+            "$RUNNER_TEMP/template-AndroidManifest.xml" \
+            "$RUNNER_TEMP/manifest-api35.xml" "$RUNNER_TEMP/manifest-api36.xml"
+          python3 androlua-project/tools/verify_binary_manifest_sdk.py "$RUNNER_TEMP/manifest-api35.xml" 35
+          python3 androlua-project/tools/verify_binary_manifest_sdk.py "$RUNNER_TEMP/manifest-api36.xml" 36
       - name: Compilar APK de prueba
         working-directory: androlua-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
       - name: Guardar APK de prueba
         uses: actions/upload-artifact@v4
         with:
-          name: AndroLua-es-debug-corregido-dex-y-errores-copiables
+          name: AndroLua-es-api36-targetsdk35-36-debug
           path: androlua-project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
