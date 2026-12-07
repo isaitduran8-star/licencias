@@ -103,6 +103,33 @@ jobs:
       - name: Validar componentes para Android 12 o posterior
         working-directory: androlua-project
         run: python3 tools/verify_exported_manifest_components.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Verificar firma v2/v3 de APK recién firmada con v1
+        working-directory: androlua-project
+        run: |
+          python3 - "$RUNNER_TEMP/apk-unsigned.apk" <<'PY'
+          import sys, zipfile
+          src='app/build/outputs/apk/debug/app-debug.apk'
+          dst=sys.argv[1]
+          with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst,'w',zipfile.ZIP_DEFLATED) as zout:
+              for item in zin.infolist():
+                  name=item.filename.upper()
+                  if name.startswith('META-INF/') and name.rsplit('/',1)[-1] in ('MANIFEST.MF','CERT.SF','CERT.RSA','CERT.DSA','CERT.EC'):
+                      continue
+                  zout.writestr(item,zin.read(item.filename))
+          PY
+          keytool -genkeypair -alias apk-test -keyalg RSA -keysize 2048 -validity 2 \
+            -dname 'CN=AndroLua CI test only' -keystore "$RUNNER_TEMP/apk-test.p12" \
+            -storetype PKCS12 -storepass testpass -keypass testpass
+          jarsigner -keystore "$RUNNER_TEMP/apk-test.p12" -storetype PKCS12 \
+            -storepass testpass -keypass testpass -signedjar "$RUNNER_TEMP/apk-v1-signed.apk" \
+            "$RUNNER_TEMP/apk-unsigned.apk" apk-test
+          APK_SIG_JAR="$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/apksig/8.13.2" -name '*.jar' -print -quit)"
+          test -n "$APK_SIG_JAR"
+          mkdir -p "$RUNNER_TEMP/apksig-test-classes"
+          javac -cp "$APK_SIG_JAR" -d "$RUNNER_TEMP/apksig-test-classes" app/src/main/java/com/androlua/ApkV2Signer.java tools/ApkV2SignerSmokeTest.java
+          java -cp "$APK_SIG_JAR:$RUNNER_TEMP/apksig-test-classes" ApkV2SignerSmokeTest \
+            "$RUNNER_TEMP/apk-v1-signed.apk" "$RUNNER_TEMP/apk-test.p12" testpass "$RUNNER_TEMP/apk-signed-v2.apk" apk-test
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/apk-signed-v2.apk"
       - name: Guardar APK de prueba
         uses: actions/upload-artifact@v4
         with:
