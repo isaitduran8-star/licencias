@@ -1,4 +1,4 @@
-name: AndroLua API36 con Target SDK 35-36
+name: AndroLua Target SDK 35-36 y compatibilidad Android 12+
 on:
   workflow_dispatch:
   push:
@@ -100,10 +100,13 @@ jobs:
       - name: Compilar APK de prueba
         working-directory: androlua-project
         run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Validar componentes para Android 12 o posterior
+        working-directory: androlua-project
+        run: python3 tools/verify_exported_manifest_components.py app/build/outputs/apk/debug/app-debug.apk
       - name: Guardar APK de prueba
         uses: actions/upload-artifact@v4
         with:
-          name: AndroLua-es-api36-targetsdk35-36-debug
+          name: AndroLua-es-api36-targetsdk35-36-exported-debug
           path: androlua-project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
